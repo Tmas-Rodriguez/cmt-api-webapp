@@ -24,8 +24,13 @@ STATUS_TTL_SECONDS = 5
 
 ESG_REPOSITORY = Path(r"C:\Users\cmt\Documents\Repsitories\EsgCmt-API")
 
-_URL_RE = re.compile(r"https://\S+/start/#/device\?user_code=\S+")
-_CODE_RE = re.compile(r"[A-Z]{4}-[A-Z]{4}")
+# El CLI imprime dos veces el link de login: primero "Please visit the following URL" y después
+# "Alternatively, you may visit the following URL which will autofill the code". El formato
+# cambió (antes https://<portal>/start/#/device?user_code=..., ahora
+# https://<región>.signin.aws/platform/authorize?request_uri=...), así que no se ata a un
+# formato: se toma cualquier URL https y se queda con la última (la que autocompleta el código).
+_URL_RE = re.compile(r"https://\S+")
+_CODE_RE = re.compile(r"\b[A-Z]{4}-[A-Z]{4}\b")
 
 _lock = threading.Lock()
 _status_cache = {"checked_at": 0.0, "active": False}
@@ -69,6 +74,22 @@ def _refresh_credentials():
     refresh_sso_creds.update_credentials_file()
 
 
+def _consume_line(line):
+    """Actualiza _login_state con una línea de la salida de `aws sso login`."""
+    with _lock:
+        url_match = _URL_RE.search(line)
+        if url_match:
+            _login_state["url"] = url_match.group(0)   # la última URL (autocompleta el código) gana
+        elif _login_state["code"] is None:
+            # El código nunca se busca en una línea con URL: la URL es larga y podría contener
+            # algo con la forma XXXX-XXXX por casualidad.
+            code_match = _CODE_RE.search(line)
+            if code_match:
+                _login_state["code"] = code_match.group(0)
+        if _login_state["url"] and _login_state["phase"] == "starting":
+            _login_state["phase"] = "awaiting"
+
+
 def _run_login():
     with _lock:
         _login_state.update(phase="starting", url=None, code=None, message=None)
@@ -86,17 +107,7 @@ def _run_login():
         return
 
     for line in process.stdout:
-        with _lock:
-            if _login_state["url"] is None:
-                url_match = _URL_RE.search(line)
-                if url_match:
-                    _login_state["url"] = url_match.group(0)
-            if _login_state["code"] is None:
-                code_match = _CODE_RE.search(line)
-                if code_match:
-                    _login_state["code"] = code_match.group(0)
-            if _login_state["url"] and _login_state["phase"] == "starting":
-                _login_state["phase"] = "awaiting"
+        _consume_line(line)
     process.stdout.close()
     return_code = process.wait()
 
