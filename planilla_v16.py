@@ -24,7 +24,7 @@ Rules (agreed for Alsea on 2026-10-27, impuestos_tasas -> otros on 2026-10-28, h
 - datos_opah.csv / opah.csv empty files, as EsgCmt-API's v1.6 exports. Other tables as they are.
 - UTF-8 without BOM, every field quoted, CRLF (also after the last line).
 
-Santander, GP and La Anónima (APOLLO_MERGE) also load invoices in Apollo: once their set is in v1.6
+Santander and La Anónima (APOLLO_MERGE; GP left on 2026-11-17) also load invoices in Apollo: once their set is in v1.6
 (Apollo has them in v1.6 too), Apollo adds the ones the Sheet lacks. Anything doubtful (the Sheet
 has that invoice with other values, an overlapping period, an account the Sheet doesn't have, data
 without a column, an outlier...) stops Validar with MergeDecisionNeeded: the page shows each case
@@ -73,6 +73,13 @@ HANGING_E = ["impuestos_tasas", "impuestos", "costo_total_consumo"]
 FOLDER_RE = re.compile(r"csv_([a-zA-Z]+)_(\d{8})$")   # the same pattern gera.py looks for
 # what Google Sheets writes in a cell it hadn't finished calculating when the .xlsx was exported
 UNFINISHED_CELLS = {"Loading...", "Cargando..."}
+# the Planilla Patrón tables (a Sheet may carry its own tabs too — LA's "control", "gudis" — which
+# aren't validated and may have untitled columns)
+PATRON_TABLES = {
+    "agrupadores_nombres", "agrupadores_sitios", "cuentas_a", "cuentas_c", "cuentas_e", "cuentas_g", "cuentas_o",
+    "cuentas_r", "datos_a", "datos_c", "datos_e", "datos_g", "datos_o", "datos_opah", "datos_r", "factores_emision",
+    "features", "opah", "proveedores", "provincias", "sitios", "sub_scopes", "tags_o", "tags_rc", "targets",
+}
 
 
 class MergeDecisionNeeded(Exception):
@@ -265,7 +272,7 @@ def check_export(folder: Path):
     """Refuse a set exported from Google Sheets before it finished calculating: its cells (even
     the header) say "Loading...". Raises RuntimeError naming the tables."""
     bad = []
-    for path in sorted(folder.glob("*.csv")):
+    for path in sorted(p for p in folder.glob("*.csv") if p.stem in PATRON_TABLES):
         try:
             with open(path, encoding="utf-8-sig", newline="") as f:
                 reader = csv.reader(f)
@@ -320,7 +327,7 @@ def _split_xlsx(folder: Path, esg_repository: Path):
 # Clients whose planilla still comes from Google Sheets but who also load invoices in Apollo: once
 # the set is in v1.6, Apollo adds its own invoices the Sheet doesn't have (the Sheet wins by default;
 # every doubtful case is decided in the merge popup).
-APOLLO_MERGE = {"santander": "SAN", "gp": "GP", "laanonima": "LA"}
+APOLLO_MERGE = {"santander": "SAN", "laanonima": "LA"}   # GP left on 2026-11-17: its planilla lives in Apollo
 
 
 def apollo_merge_call(code: str, folder_name: str, step: str, body=None) -> dict:

@@ -124,7 +124,7 @@ import_jobs_lock = threading.Lock()
 # COMPLETAR los sheet_id vacíos antes de habilitar el botón para cada cliente.
 CLIENT_SHEETS = {
     "box1": {"token": "san",     "sheet_id": "1CeXtrSc2NJvn6pRYD9NDMjLi4RolkiRhJbAEF4r8bX8"},  # Santander
-    "box2": {"token": "gp",      "sheet_id": "13Op3wmHnI9zCVnLGs7f9uMr35jjWQmzYIhfx79Z8d6M"},  # Grupo Petersen
+    # box2 (Grupo Petersen) tampoco, desde el 2026-11-17: su planilla vive en Apollo (sheet era 13Op3wmHnI9zCVnLGs7f9uMr35jjWQmzYIhfx79Z8d6M).
     # box3 (Alsea) ya no se importa desde Sheets: viaja por otro camino.
     "box4": {"token": "la",      "sheet_id": "1CX4WSq7PR-1a6FWstM-DdnqlKgo1_VNiohoQ8e8AiMI"},  # La Anonima
     "box5": {"token": "mostaza", "sheet_id": "1fpNxj9lToSOfBIrzALtyoIcTXwOvskUoj1h0yK92-0g"},  # Mostaza
@@ -934,9 +934,9 @@ def stream_prod_accounts():
 
 # Clientes cuya planilla viaja por el data entry en vez de Google Sheets: en lugar de
 # "Importar desde Sheets" tienen "Preparar para validación" (exporta los CSV a providers/).
-PREPARE_VALIDATION_CLIENTS = {"box3": "ALSEA", "box6": "DIA"}  # id de caja -> código de cliente en el data entry
+PREPARE_VALIDATION_CLIENTS = {"box2": "GP", "box3": "ALSEA", "box6": "DIA"}  # id de caja -> código de cliente en el data entry
 # Clientes cuya planilla todavía vive fuera de Apollo: cada Upload exitoso la recarga también ahí.
-APOLLO_RELOAD_CLIENTS = {"box1": "SAN", "box2": "GP", "box4": "LA"}
+APOLLO_RELOAD_CLIENTS = {"box1": "SAN", "box4": "LA"}   # GP salió el 2026-11-17: vive en Apollo
 
 
 @app.route("/prepare-validation", methods=["POST"])
