@@ -20,7 +20,7 @@ from pathlib import Path
 from uuid import uuid4
 from gera_runner import run_gera
 from refresh_runners.refresh_runner import run_refresh
-from upload_runner import run_upload
+from upload_runner import run_upload, SUCCESS_LINE as UPLOAD_SUCCESS_LINE
 from sheets_runner import import_sheet
 import dentry_client
 import accounts_runner
@@ -643,11 +643,28 @@ def stream_upload():
         if client_id:
             locks.release(client_id, user)
 
+    def upload_then_refresh():
+        """The upload and, when it went well, the bucket refresh right after it (the same
+        "Actualizar bucket" flow), under the same client lock: CMT's PDFs follow the new data."""
+        ok = False
+        for line in run_upload(client_token, APOLLO_RELOAD_CLIENTS.get(client_id)):
+            if line and UPLOAD_SUCCESS_LINE in line:
+                ok = True
+            yield line
+        if ok and client_id:
+            refresh_state["start_time"] = time.time()
+            yield REFRESH_MARKER
+            yield from run_refresh(client_id, user)
+
     def event_stream():
-        # the upload (and Apollo's reload after it) goes on to the end even if the tab disconnects
-        for line in _pump(run_upload(client_token, APOLLO_RELOAD_CLIENTS.get(client_id)), done):
+        # the upload (and Apollo's reload and the refresh after it) goes on to the end even if
+        # the tab disconnects
+        for line in _pump(upload_then_refresh(), done):
             yield ": keep-alive\n\n" if line is None else f"data: {line}\n\n"
     return Response(event_stream(), mimetype="text/event-stream")
+
+
+REFRESH_MARKER = "__REFRESH_START__"
 
 @app.route("/download-gera-files")
 @login_required

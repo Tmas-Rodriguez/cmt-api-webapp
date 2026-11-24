@@ -468,6 +468,7 @@
                     { label: "Ejecutando comandos de subida", match: ["🔧 Ejecutando:", "Ejecutando:"] },
                     // solo Santander, GP y La Anónima: su planilla se recarga también en Apollo
                     { label: "Actualizando Apollo", match: ["🏛️ Apollo:"] }
+                    // después sigue solo "Actualizar bucket" (panel de abajo)
                 ],
                 success: ["¡Proceso completado exitosamente!"],
                 error: ["❌ Error", "No se encontró el comando", "hubo errores en la ejecución"]
@@ -657,12 +658,33 @@
             validateTracker = new ProcessTracker(document.getElementById("validatePanel"), FLOWS.upload);
             const tracker = validateTracker;
             const eventSource = new EventSource("/stream-upload?selectedId=" + selectedId);
+            // A good upload goes on with "Actualizar bucket" on its own (__REFRESH_START__):
+            // from there the lines feed the refresh panel.
+            let refresh = null;
+            const PDF_MARKER = "__PDF_REPORT__:";
             eventSource.onmessage = function (event) {
-                tracker.pushLine(event.data);
+                const data = event.data;
+                if (data === "__REFRESH_START__") {
+                    if (!tracker.finished) tracker.succeed();
+                    refreshTracker = new ProcessTracker(document.getElementById("refreshPanel"), FLOWS.refresh);
+                    refresh = refreshTracker;
+                    resetErrorReports("refreshErrors");
+                    refresh.note("Upload terminado: actualizando el bucket…");
+                    return;
+                }
+                if (!refresh) { tracker.pushLine(data); return; }
+                if (data.indexOf(PDF_MARKER) === 0) return;
+                refresh.pushLine(data);
+                if (data.includes("Proceso completado exitosamente")) {
+                    eventSource.close();
+                    fetchAndRenderErrors("refresh", "refreshErrors", downloadRefreshFiles, refresh);
+                    refreshPdfCounts();
+                    if (unmatchedOpenId) { const reopen = unmatchedOpenId; unmatchedOpenId = null; toggleUnmatched(reopen); }
+                }
             };
             eventSource.onerror = function () {
                 eventSource.close();
-                tracker.onClose();
+                (refresh || tracker).onClose();
             };
         }
 
