@@ -24,7 +24,7 @@ Rules (agreed for Alsea on 2026-10-27, impuestos_tasas -> otros on 2026-10-28, h
 - datos_opah.csv / opah.csv empty files, as EsgCmt-API's v1.6 exports. Other tables as they are.
 - UTF-8 without BOM, every field quoted, CRLF (also after the last line).
 
-Santander and La Anónima (APOLLO_MERGE; GP left on 2026-11-17) also load invoices in Apollo: once their set is in v1.6
+Santander (APOLLO_MERGE; GP left on 2026-11-17, La Anónima on 2026-11-27) also loads invoices in Apollo: once their set is in v1.6
 (Apollo has them in v1.6 too), Apollo adds the ones the Sheet lacks. Anything doubtful (the Sheet
 has that invoice with other values, an overlapping period, an account the Sheet doesn't have, data
 without a column, an outlier...) stops Validar with MergeDecisionNeeded: the page shows each case
@@ -327,7 +327,7 @@ def _split_xlsx(folder: Path, esg_repository: Path):
 # Clients whose planilla still comes from Google Sheets but who also load invoices in Apollo: once
 # the set is in v1.6, Apollo adds its own invoices the Sheet doesn't have (the Sheet wins by default;
 # every doubtful case is decided in the merge popup).
-APOLLO_MERGE = {"santander": "SAN", "laanonima": "LA"}   # GP left on 2026-11-17: its planilla lives in Apollo
+APOLLO_MERGE = {"santander": "SAN"}   # GP left on 2026-11-17 and La Anónima on 2026-11-27: their planilla lives in Apollo
 
 
 def apollo_merge_call(code: str, folder_name: str, step: str, body=None) -> dict:
