@@ -504,7 +504,7 @@ def stream_gera():
                 locks.release(client_id, user)
 
         try:
-            for line in _pump(run_gera(client_token, user), done):
+            for line in _pump(_locked(client_id, user, run_gera(client_token, user)), done):
                 if line is None:
                     yield ": keep-alive\n\n"
                 elif line.startswith("__GERA_METRICS__:"):
@@ -539,6 +539,15 @@ def stream_gera():
 
 _gera_runs = {}                     # client token -> start time of the validation still running
 _gera_runs_guard = threading.Lock()
+
+
+def _locked(client_id, user, gen):
+    """Run `gen` as the client lock's run: from here on the lock doesn't expire until the run
+    really ends (on_done of _pump releases it). Refuses if someone else holds the client."""
+    if client_id and not locks.start(client_id, user):
+        yield "❌ Este cliente lo tomó otra persona mientras tanto. Volvé a intentar cuando termine."
+        return
+    yield from gen
 
 
 def _pump(gen, on_done, every=15):
@@ -578,16 +587,18 @@ def stream_refresh():
     client = request.args.get("selectedId")
     company_name = next((c["name"] for c in companies if c["id"] == client), None)
     user = current_user.name
-    def event_stream(client, user):
+    def done():
+        locks.release(client, user)
+
+    def event_stream():
         # Marca el inicio para que /download-refresh-files zippee solo los
         # reportes de error generados por esta corrida.
         refresh_state["start_time"] = time.time()
-        try:
-            for line in run_refresh(client, user):
-                yield f"data: {line}\n\n"
-        finally:
-            locks.release(client, user)
-    return Response(event_stream(client, user), mimetype="text/event-stream")
+        # the refresh goes on to the end even if the tab disconnects, and only then frees the
+        # client: before, a closed tab released the lock while refreshDB_*.py kept writing prod
+        for line in _pump(_locked(client, user, run_refresh(client, user)), done):
+            yield ": keep-alive\n\n" if line is None else f"data: {line}\n\n"
+    return Response(event_stream(), mimetype="text/event-stream")
 
 @app.route("/merge-apollo/report")
 @login_required
@@ -659,7 +670,7 @@ def stream_upload():
     def event_stream():
         # the upload (and Apollo's reload and the refresh after it) goes on to the end even if
         # the tab disconnects
-        for line in _pump(upload_then_refresh(), done):
+        for line in _pump(_locked(client_id, user, upload_then_refresh()), done):
             yield ": keep-alive\n\n" if line is None else f"data: {line}\n\n"
     return Response(event_stream(), mimetype="text/event-stream")
 
@@ -937,16 +948,17 @@ def stream_prod_accounts():
             return jsonify({"status": "error", "message": "Job inexistente o no confirmado."}), 404
         prod_account_jobs.pop(job_id)
 
+    def done():
+        _prod_accounts_drop_job(job)
+        locks.release(job["client_id"], job["user"])
+
     def event_stream():
-        try:
-            for line in accounts_runner.run_prod_accounts(
-                job["client_id"], job["service"], job["csv_path"], load_client_branches()
-            ):
-                yield f"data: {line}\n\n"
-        finally:
-            _prod_accounts_drop_job(job)
-            locks.release(job["client_id"], job["user"])
-    return Response(stream_with_context(event_stream()), mimetype="text/event-stream")
+        # writes production: it goes on to the end even if the tab disconnects, lock held till then
+        run = accounts_runner.run_prod_accounts(
+            job["client_id"], job["service"], job["csv_path"], load_client_branches())
+        for line in _pump(_locked(job["client_id"], job["user"], run), done):
+            yield ": keep-alive\n\n" if line is None else f"data: {line}\n\n"
+    return Response(event_stream(), mimetype="text/event-stream")
 
 
 # Clientes cuya planilla viaja por el data entry en vez de Google Sheets: en lugar de
