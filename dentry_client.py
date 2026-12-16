@@ -10,7 +10,13 @@ import os
 import urllib.error
 import urllib.request
 
-DATA_ENTRY_URL = os.environ.get("DATA_ENTRY_INTERNAL_URL", "http://127.0.0.1:5500")
+def _data_entry_url():
+    """Variable de entorno o .env de la webapp (Apollo puede estar en otra máquina: su IP de Tailscale)."""
+    import dentry_auth
+    return (dentry_auth.env_value("DATA_ENTRY_INTERNAL_URL") or "http://127.0.0.1:5500").rstrip("/")
+
+
+DATA_ENTRY_URL = _data_entry_url()
 EXPORT_SALT = "cmt-export"
 
 
