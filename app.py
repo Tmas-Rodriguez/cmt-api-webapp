@@ -23,6 +23,7 @@ from refresh_runners.refresh_runner import run_refresh
 from upload_runner import run_upload, SUCCESS_LINE as UPLOAD_SUCCESS_LINE
 from sheets_runner import import_sheet
 import dentry_client
+import validation_folder
 import accounts_runner
 from file_handler import save_file_to_organized_folder, save_local_file_to_organized_folder
 import aws_sso
@@ -968,6 +969,49 @@ PREPARE_VALIDATION_CLIENTS = {"box1": "SAN", "box2": "GP", "box3": "ALSEA", "box
 APOLLO_RELOAD_CLIENTS: dict = {}   # GP salió el 2026-11-17, La Anonima el 2026-11-27 y Santander el 2026-12-02: viven en Apollo
 
 
+def _prepare_from_apollo(code):
+    """Le pide a Apollo la planilla como zip y escribe la carpeta en providers/ acá (Apollo puede
+    estar en otra máquina). Un Apollo sin esa ruta (404) la escribe él mismo, como antes."""
+    from gera_runner import PROVIDERS_DIR
+    try:
+        data, headers = dentry_client.request(
+            f"/internal/cmt/planilla_zip/{code}", scope="prepare", timeout=180, with_headers=True)
+    except dentry_client.NotFound:
+        return json.loads(dentry_client.request(
+            f"/internal/cmt/prepare_validation/{code}", scope="prepare", method="POST", timeout=180))
+    return validation_folder.write_from_zip(
+        PROVIDERS_DIR, headers.get("X-Apollo-Client-Folder", ""), headers.get("X-Apollo-Folder", ""), data)
+
+
+@app.route("/internal/apollo/validation_folder", methods=["POST"])
+def internal_apollo_validation_folder():
+    """El botón "Preparar para validación" de Bases en Apollo: Apollo manda el zip y la webapp
+    escribe la carpeta. Sin sesión: token Bearer firmado con CMT_SSO_SECRET (salt apollo-push,
+    alcance prepare, 60 s)."""
+    from itsdangerous import BadData, URLSafeTimedSerializer
+    from gera_runner import PROVIDERS_DIR
+    import dentry_auth
+    secret = dentry_auth.env_value(dentry_auth.SSO_ENV_KEY)
+    auth = request.headers.get("Authorization", "")
+    if not secret or not auth.startswith("Bearer "):
+        return jsonify({"status": "error", "message": "Sin autorización"}), 403
+    try:
+        claims = URLSafeTimedSerializer(secret, salt="apollo-push").loads(auth[7:], max_age=60)
+    except BadData:
+        return jsonify({"status": "error", "message": "Sin autorización"}), 403
+    if claims.get("scope") != "prepare":
+        return jsonify({"status": "error", "message": "Sin autorización"}), 403
+    try:
+        result = validation_folder.write_from_zip(
+            PROVIDERS_DIR, request.headers.get("X-Apollo-Client-Folder", ""),
+            request.headers.get("X-Apollo-Folder", ""), request.get_data(cache=False))
+    except (ValueError, zipfile.BadZipFile) as error:
+        return jsonify({"status": "error", "message": str(error)}), 400
+    except OSError as error:
+        return jsonify({"status": "error", "message": f"No se pudo escribir la carpeta: {error}"}), 500
+    return jsonify({"status": "ok", **result})
+
+
 @app.route("/prepare-validation", methods=["POST"])
 @login_required
 def prepare_validation():
@@ -978,9 +1022,8 @@ def prepare_validation():
     if not code:
         return jsonify({"status": "error", "message": "Este cliente no se prepara desde el data entry."}), 400
     try:
-        result = json.loads(dentry_client.request(
-            f"/internal/cmt/prepare_validation/{code}", scope="prepare", method="POST", timeout=180))
-    except (RuntimeError, ValueError) as error:
+        result = _prepare_from_apollo(code)
+    except (RuntimeError, ValueError, zipfile.BadZipFile) as error:
         return jsonify({"status": "error", "message": str(error)})
     return jsonify({
         "status": "success",

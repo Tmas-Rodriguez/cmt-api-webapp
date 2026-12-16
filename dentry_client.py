@@ -14,9 +14,13 @@ DATA_ENTRY_URL = os.environ.get("DATA_ENTRY_INTERNAL_URL", "http://127.0.0.1:550
 EXPORT_SALT = "cmt-export"
 
 
-def request(path, scope, method="GET", timeout=30, body=None):
-    """Bytes de la respuesta de `path` en el data entry (con `body`, se manda como JSON).
-    Lanza RuntimeError con un mensaje legible."""
+class NotFound(RuntimeError):
+    """El data entry respondió 404 (p. ej. una versión sin esa ruta interna)."""
+
+
+def request(path, scope, method="GET", timeout=30, body=None, with_headers=False):
+    """Bytes de la respuesta de `path` en el data entry (con `body`, se manda como JSON); con
+    `with_headers`, (bytes, headers). Lanza RuntimeError con un mensaje legible."""
     from itsdangerous import URLSafeTimedSerializer
 
     import dentry_auth
@@ -33,7 +37,7 @@ def request(path, scope, method="GET", timeout=30, body=None):
     req = urllib.request.Request(f"{DATA_ENTRY_URL}{path}", method=method, data=data, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as response:
-            return response.read()
+            return (response.read(), response.headers) if with_headers else response.read()
     except urllib.error.HTTPError as error:
         try:   # our own refusals carry {"message": ...}
             message = json.loads(error.read() or b"{}").get("message")
@@ -42,6 +46,6 @@ def request(path, scope, method="GET", timeout=30, body=None):
         if message and error.code in (400, 409):
             raise RuntimeError(message) from error
         hint = " (¿el data entry tiene la versión con las rutas internas? Hay que reconstruirlo.)" if error.code in (403, 404) else ""
-        raise RuntimeError(f"El data entry respondió {error.code}{hint}") from error
+        raise (NotFound if error.code == 404 else RuntimeError)(f"El data entry respondió {error.code}{hint}") from error
     except (urllib.error.URLError, OSError) as error:
         raise RuntimeError(f"No se pudo conectar con el data entry en {DATA_ENTRY_URL}: {error}") from error
