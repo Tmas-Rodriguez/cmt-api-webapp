@@ -152,9 +152,20 @@
             updateSheetsButton();
             syncAccountsClient();
             loadApolloMergeReport(id);
+            loadValidationMetrics(id);
 
             // Save to localStorage
             localStorage.setItem("clientId", id);
+        }
+
+        // La última "Comparación contra producción" del cliente, al elegirlo (sin volver a validar)
+        async function loadValidationMetrics(id) {
+            resetErrorReports("validationMetrics");
+            try {
+                const res = await fetch("/validation-metrics?selectedId=" + encodeURIComponent(id));
+                const d = await res.json();
+                if (selectedId === id && d.status === "ok" && d.report) renderMetricsDiff(d.report.diff, d.report.validated_at);
+            } catch (e) { /* sin comparación guardada */ }
         }
 
         // "Facturas desde Apollo" del último set del cliente (SAN, GP, LA): lo que hizo el merge al validar
@@ -739,11 +750,28 @@
         const METRICS_SERVICE_LABELS = { agua: "Agua", electricidad: "Electricidad", gas: "Gas", residuo: "Residuos", combustible: "Combustibles", otro: "Otros" };
         const METRICS_LABELS = { count: "Líneas", consumption: "Consumo", netCost: "Costo neto", brutCost: "Costo bruto" };
 
-        function fmtMetricNumber(n) {
-            return typeof n === "number" ? n.toLocaleString("es-AR", { maximumFractionDigits: 2 }) : n;
+        // Abreviado: 1,2 k · 34,5 M · 2,03 MM (miles de millones); el número entero va en el tooltip
+        function fmtMetricNumber(n, signed) {
+            if (typeof n !== "number") return n == null ? "—" : n;
+            const a = Math.abs(n), sign = n < 0 ? "−" : (signed && n > 0 ? "+" : "");
+            const fmt = (v, d) => v.toLocaleString("es-AR", { maximumFractionDigits: d, minimumFractionDigits: 0 });
+            let txt;
+            if (a >= 1e9) txt = fmt(a / 1e9, 2) + " MM";
+            else if (a >= 1e6) txt = fmt(a / 1e6, a >= 1e8 ? 0 : 1) + " M";
+            else if (a >= 1e3) txt = fmt(a / 1e3, a >= 1e5 ? 0 : 1) + " k";
+            else txt = fmt(a, 2);
+            return sign + txt;
+        }
+        function fullNumber(n) {
+            return typeof n === "number" ? n.toLocaleString("es-AR", { maximumFractionDigits: 2 }) : "";
+        }
+        function fmtPct(p) {
+            if (typeof p !== "number") return "—";
+            const r = Math.abs(p) < 0.05 ? 0 : p;
+            return (r > 0 ? "+" : r < 0 ? "−" : "") + Math.abs(r).toLocaleString("es-AR", { maximumFractionDigits: Math.abs(r) < 10 ? 1 : 0 }) + " %";
         }
 
-        function renderMetricsDiff(diff) {
+        function renderMetricsDiff(diff, validatedAt) {
             const container = document.getElementById("validationMetrics");
             if (!container) return;
             container.hidden = false;
@@ -762,6 +790,12 @@
             title.className = "err-reports-title";
             title.textContent = "Comparación contra producción";
             head.appendChild(title);
+            if (validatedAt) {
+                const when = document.createElement("span");
+                when.className = "metrics-when";
+                when.textContent = "Última validación: " + validatedAt;
+                head.appendChild(when);
+            }
             container.appendChild(head);
 
             if (!rows.length) {
@@ -774,14 +808,26 @@
 
             const table = document.createElement("table");
             table.className = "metrics-diff-table";
-            table.innerHTML = "<thead><tr><th>Servicio</th><th>Métrica</th><th>Validado</th><th>Producción</th><th>Δ</th></tr></thead><tbody>" +
-                rows.map(r => `<tr class="${r.delta !== 0 ? "metrics-diff-changed" : ""}">` +
-                    `<td>${METRICS_SERVICE_LABELS[r.service]}</td>` +
-                    `<td>${METRICS_LABELS[r.metric] || r.metric}</td>` +
-                    `<td>${fmtMetricNumber(r.actual)}</td>` +
-                    `<td>${fmtMetricNumber(r.produccion)}</td>` +
-                    `<td>${r.delta > 0 ? "+" : ""}${fmtMetricNumber(r.delta)}</td></tr>`).join("") +
+            const noProd = rows.length && rows.every(r => r.produccion == null);
+            table.innerHTML = "<thead><tr><th>Servicio</th><th>Métrica</th><th>Validado</th><th>Producción</th><th>Δ</th><th>Δ %</th></tr></thead><tbody>" +
+                rows.map(r => {
+                    const changed = typeof r.delta === "number" && r.delta !== 0;
+                    const pctCls = typeof r.pct === "number" && Math.abs(r.pct) >= 5 ? " metrics-pct-big" : "";
+                    return `<tr class="${changed ? "metrics-diff-changed" : ""}">` +
+                        `<td>${METRICS_SERVICE_LABELS[r.service]}</td>` +
+                        `<td>${METRICS_LABELS[r.metric] || r.metric}</td>` +
+                        `<td title="${fullNumber(r.actual)}">${fmtMetricNumber(r.actual)}</td>` +
+                        `<td title="${fullNumber(r.produccion)}">${fmtMetricNumber(r.produccion)}</td>` +
+                        `<td title="${fullNumber(r.delta)}">${fmtMetricNumber(r.delta, true)}</td>` +
+                        `<td class="metrics-pct${pctCls}">${typeof r.pct === "number" ? fmtPct(r.pct) : (r.produccion === 0 && r.actual ? "nuevo" : "—")}</td></tr>`;
+                }).join("") +
                 "</tbody>";
+            if (noProd) {
+                const p = document.createElement("div");
+                p.className = "err-reports-empty";
+                p.textContent = "No hay dato de producción para este cliente: se muestra solo lo validado.";
+                container.appendChild(p);
+            }
             container.appendChild(table);
         }
 

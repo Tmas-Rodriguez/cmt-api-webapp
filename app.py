@@ -621,6 +621,18 @@ def merge_apollo_report():
         return jsonify({"status": "ok", "report": None})
 
 
+@app.route("/validation-metrics")
+@login_required
+def validation_metrics_report():
+    """The client's last "Comparación contra producción" (its last Validar) against the current production
+    snapshot, shown when the client is picked."""
+    from gera_runner import stored_comparison
+    company = resolve_company(request.args.get("selectedId"))
+    if not company:
+        return jsonify({"status": "ok", "report": None})
+    return jsonify({"status": "ok", "report": stored_comparison(company["token"])})
+
+
 @app.route("/merge-apollo/apply", methods=["POST"])
 @login_required
 def merge_apollo_apply():

@@ -754,3 +754,8 @@ button:active {
     overflow: auto;
     max-height: 320px;
 }
+
+/* Comparación contra producción: Δ % y la fecha de la última validación */
+.metrics-pct { white-space: nowrap; }
+.metrics-pct-big { font-weight: 700; color: #b45309; }
+.metrics-when { margin-left: 10px; font-size: 12px; color: #888; font-weight: 400; }
